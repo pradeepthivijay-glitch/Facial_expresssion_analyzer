@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Vision AI – Behaviour Analysis</title>
+<style>
+  body {
+    margin: 0;
+    font-family: "Poppins", sans-serif;
+    background: linear-gradient(135deg, #e3f2fd, #ffffff);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 40px;
+    padding: 40px;
+    color: #222;
+  }
+
+  h2 {
+    color: #007bff;
+    text-align: center;
+    margin-bottom: 15px;
+  }
+
+  #videoContainer {
+    position: relative;
+    width: 520px;
+    height: 400px;
+    background: #000;
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.25);
+  }
+
+  video, canvas {
+    width: 520px;
+    height: 400px;
+    border-radius: 18px;
+  }
+
+  #overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+
+  #dashboard {
+    width: 420px;
+    background: rgba(255,255,255,0.95);
+    padding: 25px;
+    border-radius: 18px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+  }
+
+  .card {
+    background: linear-gradient(145deg, #f9fbff, #e9f0ff);
+    padding: 15px 18px;
+    margin: 14px 0;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+  }
+
+  #focusMeter {
+    height: 15px;
+    background: #ddd;
+    border-radius: 10px;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+
+  #focusBar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg,#00e676,#00b0ff);
+    transition: width 0.4s ease;
+  }
+
+  button {
+    background: linear-gradient(90deg, #007bff, #00b0ff);
+    color: #fff;
+    border: none;
+    padding: 10px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 500;
+    width: 100%;
+    transition: 0.3s;
+  }
+
+  button:hover {
+    background: linear-gradient(90deg, #005ec4, #007bff);
+  }
+</style>
+
+<script src="https://unpkg.com/face-api.js@0.22.2/dist/face-api.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+
+<div id="videoContainer">
+  <video id="video" autoplay muted></video>
+  <canvas id="overlay"></canvas>
+</div>
+
+<div id="dashboard">
+  <h2>Vision AI – Behaviour Analysis</h2>
+
+  <div class="card">
+    <strong>Current Expression:</strong> <span id="expr">—</span><br>
+    <strong>Behaviour:</strong> <span id="behave">—</span><br>
+    <strong>Focus Score:</strong> <span id="focus">0%</span>
+    <div id="focusMeter"><div id="focusBar"></div></div>
+  </div>
+
+  <div class="card">
+    <strong>Stress Index:</strong> <span id="stress">—</span><br>
+    <strong>Happiness Index:</strong> <span id="happy">—</span>
+  </div>
+
+  <div class="card">
+    <canvas id="emotionChart" height="160"></canvas>
+  </div>
+
+  <button id="downloadBtn">📊 Download Report</button>
+</div>
+
+<script>
+const video=document.getElementById('video');
+const overlay=document.getElementById('overlay');
+const ctx=overlay.getContext('2d');
+const exprEl=document.getElementById('expr');
+const behaveEl=document.getElementById('behave');
+const focusEl=document.getElementById('focus');
+const focusBar=document.getElementById('focusBar');
+const stressEl=document.getElementById('stress');
+const happyEl=document.getElementById('happy');
+
+let counts={happy:0,sad:0,angry:0,neutral:0,surprised:0,disgusted:0,fearful:0};
+
+// chart
+const emotionChart=new Chart(document.getElementById('emotionChart'),{
+  type:'bar',
+  data:{labels:Object.keys(counts),datasets:[{data:Object.values(counts),backgroundColor:'#007bff'}]},
+  options:{plugins:{legend:{display:false}},scales:{y:{beginAtZero:true}}}
+});
+
+function updateCharts(){
+  emotionChart.data.datasets[0].data=Object.values(counts);
+  emotionChart.update();
+  const total=Object.values(counts).reduce((a,b)=>a+b,0)||1;
+  happyEl.textContent=((counts.happy/total)*100).toFixed(1)+"%";
+  stressEl.textContent=(((counts.angry+counts.sad+counts.fearful)/total)*100).toFixed(1)+"%";
+}
+
+function mapBehaviour(e){
+  if(['happy','surprised'].includes(e))return 'Engaged 😊';
+  if(['sad','angry','disgusted','fearful'].includes(e))return 'Negative 😟';
+  return 'Neutral 😐';
+}
+
+async function setup(){
+  await faceapi.nets.tinyFaceDetector.loadFromUri('https://justadudewhohacks.github.io/face-api.js/models/');
+  await faceapi.nets.faceLandmark68Net.loadFromUri('https://justadudewhohacks.github.io/face-api.js/models/');
+  await faceapi.nets.faceExpressionNet.loadFromUri('https://justadudewhohacks.github.io/face-api.js/models/');
+  const stream=await navigator.mediaDevices.getUserMedia({video:true});
+  video.srcObject=stream;
+  run();
+}
+
+async function run(){
+  const opt=new faceapi.TinyFaceDetectorOptions();
+  setInterval(async()=>{
+    if(video.readyState<2)return;
+    const res=await faceapi.detectSingleFace(video,opt)
+      .withFaceLandmarks()
+      .withFaceExpressions();
+    ctx.clearRect(0,0,overlay.width,overlay.height);
+    if(res){
+      const dims=faceapi.matchDimensions(overlay,video,true);
+      const resized=faceapi.resizeResults(res,dims);
+      faceapi.draw.drawDetections(overlay,resized);
+      faceapi.draw.drawFaceLandmarks(overlay,resized);
+      const exp=Object.entries(res.expressions).sort((a,b)=>b[1]-a[1])[0][0];
+      counts[exp]++;
+      exprEl.textContent=exp.toUpperCase();
+      behaveEl.textContent=mapBehaviour(exp);
+      const focusScore=Math.min(100,(res.expressions.happy+res.expressions.neutral+res.expressions.surprised)*100).toFixed(0);
+      focusEl.textContent=focusScore+"%";
+      focusBar.style.width=focusScore+"%";
+      updateCharts();
+    }
+  },400);
+}
+setup();
+</script>
+</body>
+</html>
